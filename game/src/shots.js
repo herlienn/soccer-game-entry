@@ -38,26 +38,41 @@ export function applyShot(state, name) {
   if (name === 'attack') {
     state.phase = 'play';
     state.clock = 84; // 01:24
+    // A midfield build-up, not a goalmouth scramble: the ball is central
+    // and both teams read across the whole frame, left to right.
     const striker = squads.home.find((p) => p.role === 'fw' && p.homeY < PITCH.height / 2);
-    striker.x = 690;
-    striker.y = 168;
+    striker.x = 540;
+    striker.y = 175;
     striker.facing = 0.15;
-    ball.reset(690, 168);
+    ball.reset(540, 175);
     ball.carrier = striker;
     ball.lastTouch = 'home';
     ball.protectUntil = 2.5; // hold the scene for the screenshot
     state.controlled = striker;
-    // A defender closing in, a teammate free on the far side.
+    // A defender closing in from the left, a teammate free on the far side.
     const presser = squads.away.find((p) => p.role === 'df');
-    presser.x = 648;
-    presser.y = 196;
+    presser.x = 492;
+    presser.y = 208;
     const runner = squads.home.find((p) => p.role === 'fw' && p !== striker);
-    runner.x = 760;
+    runner.x = 648;
     runner.y = 300;
+    const cover = squads.away.find((p) => p.role === 'df' && p !== presser);
+    cover.x = 700;
+    cover.y = 118;
+    const support = squads.home.find((p) => p.role === 'df');
+    support.x = 408;
+    support.y = 122;
+    const tracker = squads.away.find((p) => p.role === 'fw');
+    tracker.x = 348;
+    tracker.y = 296;
     const keeper = squads.away.find((p) => p.role === 'gk');
     keeper.x = PITCH.width - 30;
-    keeper.y = 240;
+    keeper.y = 210;
     crowd.excitement = 0.55;
+    // Freeze the frame: a live scene drifts for the ~2s a screenshot
+    // takes to set up, and the staged positions are the composition.
+    // The game still renders its own state; only the clock is held.
+    state.frozen = true;
     return;
   }
 

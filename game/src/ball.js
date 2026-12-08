@@ -50,8 +50,13 @@ export class SoccerBall {
   }
 
   // A shot that rises: hard, with lift, toward a point in the goal mouth.
+  // No shot is perfectly placed: the further out, the wider the miss, so
+  // a hopeful shot from distance can sail past the post instead of
+  // finding the far corner every time.
   shootAt(fromX, fromY, targetX, targetY, team) {
     const dist = Math.hypot(targetX - fromX, targetY - fromY);
+    const spread = 12 + dist * 0.08;
+    targetY += (Math.random() * 2 - 1) * spread;
     const angle = Math.atan2(targetY - fromY, targetX - fromX);
     const speed = BALL.shotSpeed * (dist > 260 ? 1 : 0.82);
     this.kick(angle, speed, BALL.shotLift * (0.7 + Math.min(dist / 500, 0.5)), team);

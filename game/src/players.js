@@ -208,11 +208,37 @@ function goalkeeperSpot(team, ball) {
   const lineX = team === 'home' ? AI.gkLine : PITCH.width - AI.gkLine;
   const goalX = team === 'home' ? 0 : PITCH.width;
   const t = Math.max(0, Math.min(1, (ball.y - top) / (bottom - top)));
-  const y = top + (bottom - top) * t;
+  let y = top + (bottom - top) * t;
+  // When an attacker carries the ball in shooting range, cheat toward the
+  // centre of the mouth instead of tracking him exactly: tracking leaves
+  // the far corner ~130u away, and no dive covers that in a 0.4s flight.
+  // Halfway to centre puts both corners ~65–85u away — reachable.
+  const goalDist = Math.hypot(ball.x - goalX, ball.y - (top + bottom) / 2);
+  const carrierThreat =
+    ball.carrier !== null && ball.carrier.team !== team && goalDist < AI.shootRange;
+  if (carrierThreat) y = y * 0.5 + ((top + bottom) / 2) * 0.5;
   // Step out toward the ball when it is close and loose.
   const distToBall = Math.hypot(ball.x - goalX, ball.y - (top + bottom) / 2);
   const rush = ball.carrier === null && distToBall < AI.gkRush ? 26 : 0;
   const x = lineX + (team === 'home' ? rush : -rush);
+  // DIVE: a fast loose ball heading for this goal is a shot. Meet it where
+  // it crosses the line instead of tracking where it is now — a keeper
+  // who only follows the ball watches every far-corner shot go in.
+  const towardGoal = team === 'home' ? ball.vx < -50 : ball.vx > 50;
+  const distToLine = Math.abs(ball.x - goalX);
+  // Dive while the ball is still travelling (speed > 260). Friction slows
+  // a shot to 260–380 by the time it reaches the goal; a 380 gate meant
+  // the keeper stopped diving mid-flight and the ball arrived in a dead
+  // zone — too slow to parry, too fast to trap — and scored every time.
+  if (ball.carrier === null && ball.speed > 260 && towardGoal && distToLine < AI.gkDiveRange) {
+    const flight = Math.abs((goalX - ball.x) / ball.vx);
+    const yAtLine = ball.y + ball.vy * flight;
+    return {
+      x: lineX + (team === 'home' ? 10 : -10),
+      y: Math.max(top - 8, Math.min(bottom + 8, yAtLine)),
+      dive: true,
+    };
+  }
   return { x, y };
 }
 
@@ -259,7 +285,26 @@ export function updateSquads(squads, ball, controlled, input, dt, now) {
     for (const p of squads[team]) {
       if (p === controlled) continue;
       const target = aiTarget(p, squads, ball, controlled, now);
-      if (target) p.steerTo(target.x, target.y, dt, p.topSpeed());
+      if (target) {
+        if (target.dive) {
+          // A dive is a lunge, not a run: full speed at once toward the
+          // intercept. Steering here accelerates at 900/s^2, so a diving
+          // keeper was still getting up to speed when the ball arrived.
+          const dx = target.x - p.x;
+          const dy = target.y - p.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 10) {
+            p.vx *= Math.exp(-6 * dt);
+            p.vy *= Math.exp(-6 * dt);
+          } else {
+            p.vx = (dx / dist) * AI.gkDiveSpeed;
+            p.vy = (dy / dist) * AI.gkDiveSpeed;
+            p.facing = Math.atan2(p.vy, p.vx);
+          }
+        } else {
+          p.steerTo(target.x, target.y, dt, p.topSpeed());
+        }
+      }
       p.drainStamina(dt, false);
       p.integrate(dt);
     }
@@ -285,6 +330,9 @@ export function tryTackles(squads, ball, now) {
       ball.y = p.y + Math.sin(p.facing) * 10;
       ball.vx = Math.cos(p.facing) * 120;
       ball.vy = Math.sin(p.facing) * 120;
+      // A beat after a tackle nobody may tackle again: the winner gets a
+      // touch before the next press arrives, or tackles just ping-pong.
+      ball.protectUntil = now + 0.4;
       return p;
     }
   }
@@ -294,8 +342,35 @@ export function tryTackles(squads, ball, now) {
 // A loose ball near a player is trapped: the nearest player takes it.
 // The pass's intended receiver may trap it while it is still travelling;
 // anyone else, including a goalkeeper facing a shot, must wait for it
-// to slow down.
+// to slow down. One exception: a goalkeeper may parry a shot. A shot
+// the keeper never touches is a goal every time, so when a fast ball is
+// heading for his goal and he is on its line, he palms it away upfield.
+// A parry, not a catch: a keeper who catches every shot would stand in
+// his own box holding the ball while the press closes in, so the ball
+// stays loose and the rebound is a real second ball.
 export function tryTrap(squads, ball) {
+  // The parry gate is 260, not 380: friction slows a shot into 260–380
+  // by the goal, and a ball in that band was neither parried nor
+  // trappable — the dead zone every shot scored through.
+  if (!ball.carrier && ball.speed > 260 && ball.z < 26) {
+    for (const team of ['home', 'away']) {
+      const gk = squads[team].find((p) => p.role === 'gk');
+      if (!gk) continue;
+      const towardGoal = team === 'home' ? ball.vx < -50 : ball.vx > 50;
+      if (!towardGoal) continue;
+      const d = Math.hypot(gk.x - ball.x, gk.y - ball.y);
+      if (d < PLAYER.controlRadius + 8) {
+        // Palm it upfield, toward the centre line, at a catchable pace.
+        const dir = team === 'home' ? 1 : -1;
+        ball.vx = dir * 320;
+        ball.vy = (210 - ball.y) * 0.8;
+        ball.zVel = 20;
+        ball.lastTouch = team;
+        ball.receiver = null;
+        return gk;
+      }
+    }
+  }
   if (ball.carrier || ball.speed > 380 || ball.z > 14) return null;
   let best = null;
   let bestDist = Infinity;

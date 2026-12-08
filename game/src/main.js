@@ -36,10 +36,13 @@ const state = {
   banner: null,
   titleTime: 0,
   nearMiss: false,
+  aiShotAt: -99, // game-time of the last AI shot, so it shoots once, not every frame
+  frozen: false, // a staged screenshot holds its frame; real visits never set this
   now: 0,
 };
 state.controlled = state.squads.home[3];
 window.__soccer = state; // live state for play-testing and verification
+window.__sounds = sounds; // live sound bank, so a test can read its state
 
 function startMatch() {
   sounds.unlock();
@@ -234,6 +237,8 @@ function updateControlled(dt) {
 // --- The frame. ---
 
 function update(dt) {
+  // A staged screenshot holds its frame: the game renders, nothing moves.
+  if (state.frozen) return;
   state.now += dt;
   state.titleTime += dt;
   if (state.banner) state.banner.t += dt;
@@ -276,6 +281,24 @@ function update(dt) {
 
   updateControlled(dt);
   updateSquads(state.squads, state.ball, state.controlled, input, dt, state.now);
+
+  // AI shooting: a carrier the human does not control takes the shot once
+  // he is inside range, instead of dribbling forever. The same far-corner
+  // aim the human uses, and the same keeper dive answers it.
+  const aiCarrier = state.ball.carrier;
+  if (aiCarrier && aiCarrier !== state.controlled && state.now > state.aiShotAt + 1.5) {
+    const goalX = TEAMS[aiCarrier.team].attackDir > 0 ? PITCH.width : 0;
+    const dist = Math.hypot(goalX - aiCarrier.x, PITCH.height / 2 - aiCarrier.y);
+    if (dist < AI.shootRange) {
+      state.aiShotAt = state.now;
+      const top = goalMouthTop();
+      const bottom = goalMouthBottom();
+      const targetY = aiCarrier.y < PITCH.height / 2 ? bottom - 22 : top + 22;
+      state.ball.shootAt(aiCarrier.x, aiCarrier.y, goalX, targetY, aiCarrier.team);
+      state.stats.shots[aiCarrier.team] += 1;
+      sounds.kick();
+    }
+  }
 
   const tackler = tryTackles(state.squads, state.ball, state.now);
   if (tackler) {
